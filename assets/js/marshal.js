@@ -281,6 +281,7 @@ function renderActiveDashboard(data) {
 
   document.getElementById("badge-status-kegiatan").innerText = "STATUS: AKTIF BERJALAN";
   document.getElementById("badge-status-kegiatan").className = "px-3 py-1 bg-green-100 text-green-800 text-xs font-bold rounded-full animate-pulse";
+  updatePublicFormToggleUI(event.is_form_open !== false);
 
   // Data Kegiatan
   document.getElementById("dash-event-title").innerText = event.nama_kegiatan;
@@ -693,31 +694,6 @@ function setupEventListeners() {
     };
   }
 
-  // Helper memastikan Rangkuman Penilaian R.A.D.I.T. otomatis dibuat sebelum ekspor jika belum ada
-  async function ensureAiSummaryBeforeExport() {
-    if (!latestAiSummary && currentDashboardData && currentDashboardData.metrics && currentDashboardData.metrics.total_responden > 0) {
-      try {
-        showLoader("Menyusun Rangkuman Penilaian resmi via R.A.D.I.T....");
-        const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
-          method: "POST",
-          body: JSON.stringify({
-            action: "askGemini",
-            password: marshalPassword,
-            question: "Buatkan ringkasan eksekutif resmi 1-2 paragraf padat mengenai capaian evaluasi kegiatan ini, poin terkuat, dan aspek yang perlu ditingkatkan."
-          })
-        });
-        const result = await res.json();
-        if (result.status === "success" && result.answer) {
-          latestAiSummary = result.answer;
-        }
-      } catch (e) {
-        console.warn("Gagal auto-generate R.A.D.I.T. summary:", e);
-      } finally {
-        hideLoader();
-      }
-    }
-  }
-
   // Tombol Export
   const btnPdf = document.getElementById("btn-export-pdf");
   if (btnPdf) {
@@ -793,6 +769,100 @@ function setupEventListeners() {
 
   // Gemini Assistant Interactions
   setupGeminiAssistant();
+}
+
+// State Saklar ON/OFF Web Publik & Helper Rangkuman Ekspor
+let isCurrentPublicFormOpen = true;
+
+function updatePublicFormToggleUI(isOpen) {
+  isCurrentPublicFormOpen = !!isOpen;
+  const btn = document.getElementById("btn-toggle-public-form");
+  const dot = document.getElementById("dot-public-form");
+  const label = document.getElementById("label-public-form");
+  const stateBadge = document.getElementById("badge-dash-event-state");
+
+  if (btn && dot && label) {
+    if (isCurrentPublicFormOpen) {
+      btn.className = "px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black flex items-center gap-2 shadow-sm transition cursor-pointer";
+      dot.className = "w-2.5 h-2.5 rounded-full bg-white animate-pulse";
+      label.innerText = "Web Publik: ON";
+    } else {
+      btn.className = "px-3.5 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-black flex items-center gap-2 shadow-sm transition cursor-pointer";
+      dot.className = "w-2.5 h-2.5 rounded-full bg-red-200";
+      label.innerText = "Web Publik: OFF";
+    }
+  }
+
+  if (stateBadge) {
+    if (isCurrentPublicFormOpen) {
+      stateBadge.className = "inline-block bg-green-100 text-green-800 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider mb-1";
+      stateBadge.innerText = "● SEDANG BERLANGSUNG";
+    } else {
+      stateBadge.className = "inline-block bg-red-100 text-red-800 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider mb-1";
+      stateBadge.innerText = "● FORM DITUTUP (ARSIP SIAP)";
+    }
+  }
+}
+
+window.togglePublicFormState = async function () {
+  const targetState = !isCurrentPublicFormOpen;
+  const btn = document.getElementById("btn-toggle-public-form");
+  if (btn) btn.disabled = true;
+  showLoader(targetState ? "Membuka Web Publik Responden (ON)..." : "Menutup Web Publik Responden (OFF)...");
+
+  try {
+    const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "togglePublicForm",
+        password: marshalPassword,
+        is_open: targetState
+      })
+    });
+    const result = await res.json();
+    hideLoader();
+    if (btn) btn.disabled = false;
+
+    if (result.status === "success") {
+      updatePublicFormToggleUI(result.is_form_open);
+      if (currentDashboardData && currentDashboardData.event) {
+        currentDashboardData.event.is_form_open = result.is_form_open;
+      }
+      showToast(result.message, result.is_form_open ? "success" : "warning", result.is_form_open ? "Web Publik Dibuka" : "Web Publik Ditutup");
+    } else {
+      showToast(result.message || "Gagal mengubah status web publik.", "error", "Gagal");
+    }
+  } catch (e) {
+    console.error(e);
+    hideLoader();
+    if (btn) btn.disabled = false;
+    showToast("Gagal menghubungi server Google Apps Script.", "error", "Koneksi Bermasalah");
+  }
+};
+
+// Helper memastikan Rangkuman Penilaian R.A.D.I.T. otomatis dibuat sebelum ekspor/backup
+async function ensureAiSummaryBeforeExport() {
+  if (!latestAiSummary && currentDashboardData && currentDashboardData.metrics && currentDashboardData.metrics.total_responden > 0) {
+    try {
+      showLoader("Menyusun Rangkuman Penilaian resmi via R.A.D.I.T....");
+      const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
+        method: "POST",
+        body: JSON.stringify({
+          action: "askGemini",
+          password: marshalPassword,
+          question: "Buatkan ringkasan eksekutif resmi 1-2 paragraf padat mengenai capaian evaluasi kegiatan ini, poin terkuat, dan aspek yang perlu ditingkatkan."
+        })
+      });
+      const result = await res.json();
+      if (result.status === "success" && result.answer) {
+        latestAiSummary = result.answer;
+      }
+    } catch (e) {
+      console.warn("Gagal auto-generate R.A.D.I.T. summary:", e);
+    } finally {
+      hideLoader();
+    }
+  }
 }
 
 /**
@@ -1344,11 +1414,41 @@ window.handleConfirmGantiSubmit = async function() {
   const btnSubmit = document.getElementById("btn-confirm-reset-submit");
   if (btnSubmit) {
     btnSubmit.disabled = true;
-    btnSubmit.innerHTML = `<span class="inline-block animate-spin mr-2">🔄</span> Mengarsipkan Data...`;
+    btnSubmit.innerHTML = `<span class="inline-block animate-spin mr-2">🔄</span> Memproses Backup & Arsip...`;
   }
-  showLoader("Mengarsipkan data respon ke Google Sheets...");
 
   try {
+    // 1. Backup otomatis PDF & DOCX ke Google Drive sebelum mengarsipkan
+    if (currentDashboardData && currentDashboardData.metrics && currentDashboardData.metrics.total_responden > 0 && window.ExportEngine) {
+      await ensureAiSummaryBeforeExport();
+      showLoader("Mencadangkan laporan PDF & DOCX ke Google Drive...");
+      try {
+        const payloads = ExportEngine.generateBackupPayloads(currentDashboardData, latestAiSummary);
+        const backupRes = await fetch(CONFIG.GAS_WEB_APP_URL, {
+          method: "POST",
+          body: JSON.stringify({
+            action: "backupReportToDrive",
+            password: pwd,
+            pdfBase64: payloads.pdfBase64,
+            pdfFilename: payloads.pdfFilename,
+            docxHtml: payloads.docxHtml,
+            docxFilename: payloads.docxFilename
+          })
+        });
+        const backupJson = await backupRes.json();
+        if (backupJson.status === "success") {
+          showToast(backupJson.message, "success", "Backup Drive Sukses");
+        } else {
+          showToast(backupJson.message || "Backup Google Drive dilewati.", "warning", "Info Backup Drive");
+        }
+      } catch (backupErr) {
+        console.warn("Backup Drive gagal:", backupErr);
+        showToast("Gagal upload backup ke Drive, lanjut mengarsipkan Sheet...", "warning", "Info Backup Drive");
+      }
+    }
+
+    // 2. Arsipkan Sheet RESPON & tutup kegiatan
+    showLoader("Mengarsipkan data respon ke Google Sheets...");
     const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
       method: "POST",
       body: JSON.stringify({

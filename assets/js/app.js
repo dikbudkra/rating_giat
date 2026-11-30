@@ -38,11 +38,15 @@ async function initApp() {
 
   if (data && data.status === "ACTIVE" && data.event) {
     currentActiveEvent = data.event;
-    if (data.master_smp && Array.isArray(data.master_smp)) {
-      masterSchoolsList = data.master_smp;
-      setupSearchableSchoolSelect(data.master_smp);
+    if (data.event.is_form_open === false) {
+      renderFormClosedView(data.event);
+    } else {
+      if (data.master_smp && Array.isArray(data.master_smp)) {
+        masterSchoolsList = data.master_smp;
+        setupSearchableSchoolSelect(data.master_smp);
+      }
+      renderActiveEvent(data.event);
     }
-    renderActiveEvent(data.event);
   } else if (fetchError) {
     renderConnectionErrorView();
   } else {
@@ -175,6 +179,18 @@ function renderStandbyView(customMessage) {
   if (desc) {
     desc.innerText = customMessage || "Saat ini belum ada kegiatan penilaian yang sedang berlangsung. Halaman ini akan otomatis menampilkan formulir jika panitia telah membuka sesi kegiatan.";
   }
+}
+
+/**
+ * Tampilan Saat Kegiatan Masih Aktif di Marshal Namun Form Publik Di-OFF-kan Panitia
+ */
+function renderFormClosedView(event) {
+  const titleEl = document.querySelector("#view-standby h2");
+  if (titleEl) {
+    titleEl.innerText = "PENILAIAN KEGIATAN TELAH DITUTUP";
+  }
+  const namaGiat = (event && event.nama_kegiatan) ? event.nama_kegiatan : "kegiatan ini";
+  renderStandbyView(`Sesi pengisian penilaian untuk "${namaGiat}" telah ditutup oleh panitia. Terima kasih atas partisipasi Anda.`);
 }
 
 /**

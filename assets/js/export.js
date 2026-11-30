@@ -103,12 +103,10 @@ window.ExportEngine = {
   /**
    * Unduh Laporan PDF Resmi
    */
-  async downloadPDF(dashboardData, aiSummary) {
-    if (!dashboardData || !dashboardData.event) {
-      alert("Tidak ada data kegiatan aktif untuk diunduh!");
-      return;
-    }
-
+  /**
+   * Membangun objek jsPDF + nama file untuk unduhan maupun backup Google Drive
+   */
+  buildPDFDocument(dashboardData, aiSummary) {
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
     const event = dashboardData.event;
@@ -245,9 +243,17 @@ window.ExportEngine = {
       }
     });
 
-    // Simpan File PDF
     const cleanFileName = `Rekap_Evaluasi_${event.nama_kegiatan.replace(/[\/\\?*\[\]:]/g, "-")}.pdf`;
-    doc.save(cleanFileName);
+    return { doc, fileName: cleanFileName };
+  },
+
+  async downloadPDF(dashboardData, aiSummary) {
+    if (!dashboardData || !dashboardData.event) {
+      alert("Tidak ada data kegiatan aktif untuk diunduh!");
+      return;
+    }
+    const { doc, fileName } = this.buildPDFDocument(dashboardData, aiSummary);
+    doc.save(fileName);
 
     // Tandai sudah terunduh
     this.pdfDownloaded = true;
@@ -255,9 +261,9 @@ window.ExportEngine = {
   },
 
   /**
-   * Unduh Laporan Format DOCX / Word
+   * Membangun konten HTML DOCX + nama file untuk unduhan maupun backup Google Drive
    */
-  downloadDOCX(dashboardData, aiSummary) {
+  buildDOCXContent(dashboardData, aiSummary) {
     if (!dashboardData || !dashboardData.event) {
       alert("Tidak ada data kegiatan aktif untuk diunduh!");
       return;
@@ -388,6 +394,16 @@ window.ExportEngine = {
       </html>
     `;
 
+    const fileName = `Rekap_Evaluasi_${event.nama_kegiatan.replace(/[\/\\?*\[\]:]/g, "-")}.doc`;
+    return { docContent, fileName };
+  },
+
+  downloadDOCX(dashboardData, aiSummary) {
+    if (!dashboardData || !dashboardData.event) {
+      alert("Tidak ada data kegiatan aktif untuk diunduh!");
+      return;
+    }
+    const { docContent, fileName } = this.buildDOCXContent(dashboardData, aiSummary);
     const blob = new Blob(["\ufeff", docContent], {
       type: "application/msword"
     });
@@ -395,7 +411,7 @@ window.ExportEngine = {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `Rekap_Evaluasi_${event.nama_kegiatan.replace(/[\/\\?*\[\]:]/g, "-")}.doc`;
+    link.download = fileName;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -404,6 +420,22 @@ window.ExportEngine = {
     // Tandai sudah terunduh
     this.docxDownloaded = true;
     this.updateExportStatus();
+  },
+
+  /**
+   * Menghasilkan payload PDF (base64) dan DOCX (HTML) untuk backup otomatis ke Google Drive
+   */
+  generateBackupPayloads(dashboardData, aiSummary) {
+    const pdfBuilt = this.buildPDFDocument(dashboardData, aiSummary);
+    const dataUri = pdfBuilt.doc.output("datauristring");
+    const pdfBase64 = dataUri.includes(",") ? dataUri.split(",")[1] : dataUri;
+    const docxBuilt = this.buildDOCXContent(dashboardData, aiSummary);
+    return {
+      pdfBase64,
+      pdfFilename: pdfBuilt.fileName,
+      docxHtml: docxBuilt.docContent,
+      docxFilename: docxBuilt.fileName
+    };
   },
 
   /**

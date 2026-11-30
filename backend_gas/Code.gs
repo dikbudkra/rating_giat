@@ -6,6 +6,7 @@
  */
 
 const SPREADSHEET_ID = "1JZ0trXpmL6s2Fsu4yd-aLcFoEOO6SkLdyTjh9ziBy30";
+const BACKUP_DRIVE_FOLDER_ID = "110wsh-hdprO42qalYG_z8sFv2EwzPTqO";
 
 /**
  * Helper untuk mengambil Spreadsheet objek
@@ -115,6 +116,10 @@ function doPost(e) {
       result = handleOpenEvent(postData);
     } else if (action === "closeAndArchiveEvent") {
       result = handleCloseAndArchiveEvent(postData);
+    } else if (action === "togglePublicForm") {
+      result = handleTogglePublicForm(postData);
+    } else if (action === "backupReportToDrive") {
+      result = handleBackupReportToDrive(postData);
     } else if (action === "askGemini") {
       result = handleAskGemini(postData);
     } else if (action === "checkLogin") {
@@ -146,6 +151,34 @@ function respondJSON(data) {
  * LOGIKA KEGIATAN & MARSHAL
  * ============================================================================
  */
+
+function isPublicFormOpen() {
+  const ss = getSpreadsheet();
+  const configSheet = ss.getSheetByName("CONFIG");
+  if (!configSheet) return true;
+  const data = configSheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]).trim() === "PUBLIC_FORM_OPEN") {
+      return String(data[i][1]).toUpperCase().trim() !== "FALSE";
+    }
+  }
+  return true;
+}
+
+function setPublicFormOpen(isOpen) {
+  const ss = getSpreadsheet();
+  let configSheet = ss.getSheetByName("CONFIG");
+  if (!configSheet) return;
+  const valStr = isOpen ? "TRUE" : "FALSE";
+  const data = configSheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]).trim() === "PUBLIC_FORM_OPEN") {
+      configSheet.getRange(i + 1, 2).setValue(valStr);
+      return;
+    }
+  }
+  configSheet.appendRow(["PUBLIC_FORM_OPEN", valStr]);
+}
 
 function checkMarshalPassword(password) {
   const ss = getSpreadsheet();
@@ -445,6 +478,7 @@ function getActiveEvent() {
           tanggal: formatGasIndoDate(row[2]),
           tempat: row[3],
           is_lokasi_active: isLokasi,
+          is_form_open: isPublicFormOpen(),
           pertanyaan: configPertanyaan,
           wajib_semua_catatan: configPertanyaan.wajib_semua_catatan === true
         },
@@ -753,6 +787,7 @@ function handleOpenEvent(params) {
     responSheet.deleteRows(2, responSheet.getLastRow() - 1);
   }
   writeResponHeader(responSheet, pertanyaan);
+  setPublicFormOpen(true);
 
     return {
       status: "success",
@@ -773,10 +808,13 @@ function handleSubmitRating(params) {
     return { status: "error", message: "Database respon tidak ditemukan" };
   }
 
-  // Validasi kegiatan aktif
+  // Validasi kegiatan aktif & status buka form publik
   const activeEvent = getActiveEvent();
   if (activeEvent.status !== "ACTIVE" || activeEvent.event.id_kegiatan !== params.id_kegiatan) {
     return { status: "error", message: "Kegiatan ini sedang tidak aktif atau sudah ditutup!" };
+  }
+  if (!activeEvent.event.is_form_open) {
+    return { status: "error", message: "Pengisian penilaian kegiatan telah ditutup (OFF) oleh panitia." };
   }
 
   const now = new Date();
@@ -945,6 +983,68 @@ function handleCloseAndArchiveEvent(params) {
       archived_tab: targetTabName
     };
   });
+}
+
+/**
+ * Mengatur Saklar ON / OFF Formulir Publik Responden (tanpa mengarsipkan kegiatan)
+ */
+function handleTogglePublicForm(params) {
+  return withScriptLock(() => {
+    const auth = checkMarshalPassword(params.password);
+    if (!auth.authenticated) {
+      return { status: "error", message: "Password Marshal salah!" };
+    }
+
+    const isOpen = params.is_open === true || String(params.is_open).toLowerCase() === "true";
+    setPublicFormOpen(isOpen);
+
+    return {
+      status: "success",
+      is_form_open: isOpen,
+      message: isOpen
+        ? "Web publik responden sekarang DIBUKA (ON). Peserta dapat mengisi penilaian."
+        : "Web publik responden sekarang DITUTUP (OFF). Peserta tidak dapat mengisi lagi."
+    };
+  });
+}
+
+/**
+ * Menyimpan Backup Laporan PDF & DOCX ke Folder Google Drive Resmi
+ */
+function handleBackupReportToDrive(params) {
+  const auth = checkMarshalPassword(params.password);
+  if (!auth.authenticated) {
+    return { status: "error", message: "Password Marshal salah!" };
+  }
+
+  try {
+    const folder = DriveApp.getFolderById(BACKUP_DRIVE_FOLDER_ID);
+    const savedFiles = [];
+
+    if (params.pdfBase64 && params.pdfFilename) {
+      const pdfBytes = Utilities.base64Decode(params.pdfBase64);
+      const pdfBlob = Utilities.newBlob(pdfBytes, "application/pdf", String(params.pdfFilename));
+      const pdfFile = folder.createFile(pdfBlob);
+      savedFiles.push(pdfFile.getName());
+    }
+
+    if (params.docxHtml && params.docxFilename) {
+      const docxBlob = Utilities.newBlob("\ufeff" + String(params.docxHtml), "application/msword", String(params.docxFilename));
+      const docxFile = folder.createFile(docxBlob);
+      savedFiles.push(docxFile.getName());
+    }
+
+    return {
+      status: "success",
+      files: savedFiles,
+      message: "Backup laporan (" + savedFiles.join(", ") + ") berhasil disimpan ke Google Drive."
+    };
+  } catch (err) {
+    return {
+      status: "error",
+      message: "Gagal backup ke Google Drive: " + err.toString()
+    };
+  }
 }
 
 /**
